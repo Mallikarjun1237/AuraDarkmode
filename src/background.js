@@ -14,7 +14,8 @@
               warmthBoost: 0,
               contrastBoost: 100,
               imageBrightness: 92,
-              pdfDarkMode: true
+              pdfDarkMode: true,
+              pdfMode: 'ink-scan'
             },
             widget: {
               visible: true,

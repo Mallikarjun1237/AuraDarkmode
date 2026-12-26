@@ -34,7 +34,8 @@
           warmthBoost: 0,
           contrastBoost: 100,
           imageBrightness: 92,
-          pdfDarkMode: true
+          pdfDarkMode: true,
+          pdfMode: 'ink-scan'
         },
         textStyles: {
           enabled: false,
@@ -517,7 +518,7 @@
             </div>
 
             <div class="aura-actions-row">
-              <button class="aura-btn-sm" id="btn-pdf-dark" title="Invert embedded PDFs and scanned documents in dark themes">PDF: Dark</button>
+              <button class="aura-btn-sm" id="btn-pdf-dark" title="Cycle PDF Reader mode: Ink Scan (best for notes) → Clean Dark → Warm Night → Dimmed → Original">PDF: Ink</button>
               <button class="aura-btn-sm" id="btn-remember" title="Remember theme per website">Site: On</button>
               <button class="aura-btn-sm" id="btn-exclude" title="Disable theming on this domain">Exclude</button>
               <button class="aura-btn-sm" id="btn-tuck" title="Minimize to edge tab">Tuck</button>
@@ -683,12 +684,28 @@
       };
 
       if (btnPdfDark) {
+        const PDF_CYCLE = ['ink-scan', 'clean-dark', 'warm-night', 'dimmed', 'original'];
+        const PDF_LABELS = {
+          'ink-scan': 'PDF: Ink',
+          'clean-dark': 'PDF: Clean',
+          'warm-night': 'PDF: Warm',
+          dimmed: 'PDF: Dim',
+          original: 'PDF: Orig'
+        };
         btnPdfDark.addEventListener('click', () => {
-          const nextVal = this.state.adjustments.pdfDarkMode === false ? true : false;
-          const nextAdj = { ...this.state.adjustments, pdfDarkMode: nextVal };
+          const currentMode = this.state.adjustments.pdfDarkMode === false
+            ? 'original'
+            : (this.state.adjustments.pdfMode || 'ink-scan');
+          const nextIdx = (PDF_CYCLE.indexOf(currentMode) + 1) % PDF_CYCLE.length;
+          const nextMode = PDF_CYCLE[nextIdx];
+          const nextAdj = {
+            ...this.state.adjustments,
+            pdfMode: nextMode,
+            pdfDarkMode: nextMode !== 'original'
+          };
           this.state.adjustments = nextAdj;
-          btnPdfDark.textContent = nextVal ? 'PDF: Dark' : 'PDF: Orig';
-          btnPdfDark.classList.toggle('active', nextVal);
+          btnPdfDark.textContent = PDF_LABELS[nextMode] || 'PDF: Ink';
+          btnPdfDark.classList.toggle('active', nextMode !== 'original');
           this.onAdjustmentsChange(nextAdj);
         });
       }
@@ -961,9 +978,16 @@
 
       const btnPdfDark = this.shadow.getElementById('btn-pdf-dark');
       if (btnPdfDark) {
-        const pdfOn = adj.pdfDarkMode !== false;
-        btnPdfDark.textContent = pdfOn ? 'PDF: Dark' : 'PDF: Orig';
-        btnPdfDark.classList.toggle('active', pdfOn);
+        const PDF_LABELS = {
+          'ink-scan': 'PDF: Ink',
+          'clean-dark': 'PDF: Clean',
+          'warm-night': 'PDF: Warm',
+          dimmed: 'PDF: Dim',
+          original: 'PDF: Orig'
+        };
+        const currentMode = adj.pdfDarkMode === false ? 'original' : (adj.pdfMode || 'ink-scan');
+        btnPdfDark.textContent = PDF_LABELS[currentMode] || 'PDF: Ink';
+        btnPdfDark.classList.toggle('active', currentMode !== 'original');
       }
 
       const btnRemember = this.shadow.getElementById('btn-remember');

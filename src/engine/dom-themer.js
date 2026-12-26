@@ -28,7 +28,16 @@
   const TEXT_STYLE_ID = 'aura-text-style-override';
   const PDF_STYLE_ID = 'aura-pdf-dark-style';
   const GOOGLE_FONT_LINK_ID = 'aura-google-font-link';
+  const OVERLAY_SELECTOR =
+    '[role="menu"], [role="menubar"], [role="listbox"], [role="dialog"], [role="alertdialog"], ' +
+    '[role="tooltip"], [popover], [data-animate-dropdown-item], [data-animate-modal-popup], ' +
+    '[data-animate-media-viewer], [data-animate-modal-backdrop], [aria-modal="true"], ' +
+    '[data-testid*="menu" i], [data-testid*="popover" i], [data-testid*="dropdown" i], [data-testid*="context" i], ' +
+    '[id*="popover" i], [id*="portal" i], ' +
+    '[class*="dropdown" i], [class*="popover" i], [class*="menu" i], [class*="tooltip" i], ' +
+    '[class*="context" i], [class*="modal" i]';
   const EXCLUDED_IFRAME_RE = /youtube\.com|youtu\.be|vimeo\.com|google\.com\/maps|recaptcha|hcaptcha|turnstile|stripe\.com|paypal\.com|accounts\.google/i;
+  const PDF_MODES = ['ink-scan', 'clean-dark', 'warm-night', 'dimmed', 'original'];
   const FONT_ICON_EXCLUSIONS =
     `:not(#${WIDGET_HOST_ID}):not(#${WIDGET_HOST_ID} *):not(svg):not(svg *):not([class*="icon" i]):not([class*="Icon"]):not([class*="fa-" i]):not([class*="material-symbol" i]):not([class*="material-icon" i]):not([class*="codicon" i]):not([class*="octicon" i]):not(.katex):not(.katex *):not(.mjx-container):not(.mjx-container *)`;
   const CODE_EXCLUSIONS = ':not(code):not(code *):not(pre):not(pre *):not(kbd):not(samp)';
@@ -59,7 +68,13 @@
     constructor(colorTheory) {
       this.ct = colorTheory;
       this.currentTheme = null;
-      this.adjustments = { warmthBoost: 0, contrastBoost: 100, imageBrightness: 92, pdfDarkMode: true };
+      this.adjustments = {
+        warmthBoost: 0,
+        contrastBoost: 100,
+        imageBrightness: 92,
+        pdfDarkMode: true,
+        pdfMode: 'ink-scan'
+      };
       this.textStyles = {
         enabled: false,
         fontFamily: 'system',
@@ -82,18 +97,27 @@
       this.hoverOverrides = new Map(); // el -> { bg?, prio?, hadPseudo? }
       this.hoverCheckTimer = null;
       this.pdfElements = new Set();
+      this.pdfStageOverrides = new Map(); // el -> { hadBg, bg, bgPrio, hadIso, iso, isoPrio }
       this.pdfScanQueued = false;
 
       this.onPointerOver = (e) => this.handleInteractiveState(e.target);
       this.onPointerOut = (e) => this.handleInteractiveLeave(e.target);
       this.onFocusIn = (e) => this.handleInteractiveState(e.target);
       this.onFocusOut = (e) => this.handleInteractiveLeave(e.target);
+      this.onOverlayTrigger = () => this.scheduleOverlaySweep();
+      this.onAnimationEnd = (e) => {
+        if (e.target && e.target.nodeType === 1 && !this.isWidgetElement(e.target)) {
+          this.scheduleOverlaySweep();
+        }
+      };
       this.onTransitionStart = (e) => {
         if (e.propertyName === 'background-color' || e.propertyName === 'background') {
           this.handleInteractiveState(e.target);
         }
       };
       this.interactiveListenersActive = false;
+      this.overlaySweepTimer = null;
+      this.overlaySweepQueued = false;
 
       this.pendingQueue = new Set();
       this.rafId = null;
@@ -448,12 +472,15 @@
       const onlyPdfToggleChanged =
         onlyImageBrightnessChanged &&
         prevAdj.imageBrightness === this.adjustments.imageBrightness &&
-        prevAdj.pdfDarkMode !== this.adjustments.pdfDarkMode;
+        (prevAdj.pdfDarkMode !== this.adjustments.pdfDarkMode || prevAdj.pdfMode !== this.adjustments.pdfMode);
 
       this.currentTheme = theme;
       this.ensureBaseStyle(theme);
       this.updatePdfDarkMode();
 
+      if (this.currentTheme.mode === 'dark' && this.adjustments.pdfDarkMode !== false) {
+        // Also catch media-brightness / contrast changes in real time for active PDFs
+      }
       if (onlyPdfToggleChanged) {
         return;
       }
@@ -476,12 +503,18 @@
         if (this.managedElements.size > 0) {
           // Atomic, zero-flash re-theme directly from originCache!
           this.reapplyCachedElements();
+          if (this.isPdfDarkActive()) {
+            this.renderPdfStyle();
+          }
           if (document.body && !this.originCache.has(document.body)) {
             this.enqueueSubtree(document.body);
           }
         } else {
           this.enqueueSubtree(document.body || rootEl);
           this.flushSyncBudget(14);
+          if (this.isPdfDarkActive()) {
+            this.renderPdfStyle();
+          }
         }
       }
 
@@ -497,36 +530,39 @@
       }
       this.pendingQueue.clear();
       this.isApplying = true;
-
-      const start = performance.now();
       const offscreen = [];
-      const vh = window.innerHeight || 900;
+      try {
+        const start = performance.now();
+        const vh = window.innerHeight || 900;
 
-      for (const el of this.managedElements) {
-        if (!el || !el.isConnected) {
-          this.managedElements.delete(el);
-          continue;
-        }
-        // Apply cached visible / early elements immediately in this single frame for zero flash
-        const origin = this.originCache.get(el);
-        if (!origin) {
-          this.pendingQueue.add(el);
-          continue;
-        }
-        if (performance.now() - start < 12) {
-          this.applyFromOrigin(el, origin);
-        } else {
-          const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
-          if (rect && rect.bottom >= -120 && rect.top <= vh + 120) {
+        for (const el of this.managedElements) {
+          if (!el || !el.isConnected) {
+            this.managedElements.delete(el);
+            continue;
+          }
+          // Apply cached visible / early elements immediately in this single frame for zero flash
+          const origin = this.originCache.get(el);
+          if (!origin) {
+            this.pendingQueue.add(el);
+            continue;
+          }
+          if (performance.now() - start < 12) {
             this.applyFromOrigin(el, origin);
           } else {
-            offscreen.push(el);
+            const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+            if (rect && rect.bottom >= -120 && rect.top <= vh + 120) {
+              this.applyFromOrigin(el, origin);
+            } else {
+              offscreen.push(el);
+            }
           }
         }
-      }
 
-      this.renderPseudoStyles();
-      this.isApplying = false;
+        this.renderPseudoStyles();
+      } finally {
+        if (this.observer) this.observer.takeRecords();
+        this.isApplying = false;
+      }
 
       for (const el of offscreen) {
         this.pendingQueue.add(el);
@@ -775,7 +811,9 @@
           isInteractive: origin.isInteractive
         });
         if (transformedBg) {
-          el.style.setProperty('background-color', this.ct.formatColor(transformedBg), 'important');
+          if (!this.pdfStageOverrides.has(el)) {
+            el.style.setProperty('background-color', this.ct.formatColor(transformedBg), 'important');
+          }
           effectiveBg = this.ct.blendOver(transformedBg, parentCtx.bg);
           layerDepth = nextDepth;
         }
@@ -910,26 +948,30 @@
         return;
       }
       this.isApplying = true;
-      const startTime = performance.now();
-      const iterator = this.pendingQueue.values();
-      let processed = 0;
+      try {
+        const startTime = performance.now();
+        const iterator = this.pendingQueue.values();
+        let processed = 0;
 
-      while (true) {
-        const next = iterator.next();
-        if (next.done) break;
-        const el = next.value;
-        this.pendingQueue.delete(el);
-        if (el.isConnected) {
-          this.transformElement(el);
+        while (true) {
+          const next = iterator.next();
+          if (next.done) break;
+          const el = next.value;
+          this.pendingQueue.delete(el);
+          if (el.isConnected) {
+            this.transformElement(el);
+          }
+          processed++;
+          if (processed >= 250 && performance.now() - startTime > budgetMs) {
+            break;
+          }
         }
-        processed++;
-        if (processed >= 250 && performance.now() - startTime > budgetMs) {
-          break;
-        }
+
+        this.renderPseudoStyles();
+      } finally {
+        if (this.observer) this.observer.takeRecords();
+        this.isApplying = false;
       }
-
-      this.renderPseudoStyles();
-      this.isApplying = false;
       if (this.pendingQueue.size > 0) {
         this.scheduleFlush();
       }
@@ -940,7 +982,7 @@
       this.flushSyncBudget(14);
     }
 
-    // ---------- Hover & Focus Dynamic Re-Theming (fixes white-on-white hover rows) ----------
+    // ---------- Hover, Focus & Dynamic Overlay Re-Theming (fixes white menus & hover rows) ----------
     startInteractiveListeners() {
       if (this.interactiveListenersActive || typeof document === 'undefined') return;
       this.interactiveListenersActive = true;
@@ -949,6 +991,10 @@
       document.addEventListener('focusin', this.onFocusIn, { passive: true, capture: true });
       document.addEventListener('focusout', this.onFocusOut, { passive: true, capture: true });
       document.addEventListener('transitionstart', this.onTransitionStart, { passive: true, capture: true });
+      document.addEventListener('contextmenu', this.onOverlayTrigger, { passive: true, capture: true });
+      document.addEventListener('pointerdown', this.onOverlayTrigger, { passive: true, capture: true });
+      document.addEventListener('click', this.onOverlayTrigger, { passive: true, capture: true });
+      document.addEventListener('animationend', this.onAnimationEnd, { passive: true, capture: true });
     }
 
     stopInteractiveListeners() {
@@ -959,9 +1005,143 @@
       document.removeEventListener('focusin', this.onFocusIn, true);
       document.removeEventListener('focusout', this.onFocusOut, true);
       document.removeEventListener('transitionstart', this.onTransitionStart, true);
+      document.removeEventListener('contextmenu', this.onOverlayTrigger, true);
+      document.removeEventListener('pointerdown', this.onOverlayTrigger, true);
+      document.removeEventListener('click', this.onOverlayTrigger, true);
+      document.removeEventListener('animationend', this.onAnimationEnd, true);
       if (this.hoverCheckTimer) {
         clearTimeout(this.hoverCheckTimer);
         this.hoverCheckTimer = null;
+      }
+      if (this.overlaySweepTimer) {
+        clearTimeout(this.overlaySweepTimer);
+        this.overlaySweepTimer = null;
+      }
+    }
+
+    /**
+     * Sweeps floating context menus, dropdowns, popovers, dialogs, and portals
+     * so dynamically mounted or animated panels NEVER stay white-on-white in dark mode.
+     */
+    scheduleOverlaySweep() {
+      if (!this.currentTheme || this.currentTheme.mode === 'original') return;
+      if (!this.overlaySweepQueued) {
+        this.overlaySweepQueued = true;
+        requestAnimationFrame(() => {
+          this.overlaySweepQueued = false;
+          this.sweepUnthemedOverlays();
+        });
+      }
+      if (this.overlaySweepTimer) clearTimeout(this.overlaySweepTimer);
+      this.overlaySweepTimer = setTimeout(() => {
+        this.overlaySweepTimer = null;
+        this.sweepUnthemedOverlays();
+      }, 120);
+    }
+
+    sweepUnthemedOverlays() {
+      if (!this.currentTheme || this.currentTheme.mode === 'original' || typeof document === 'undefined') return;
+      const isDark = this.currentTheme.mode === 'dark';
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 800;
+      const candidates = new Set();
+
+      const addFloatingAncestors = (el) => {
+        let cur = el.parentElement;
+        let hops = 0;
+        while (cur && cur !== document.body && cur !== document.documentElement && hops < 3) {
+          if (!this.isWidgetElement(cur) && !SKIP_TAGS.has(cur.tagName)) {
+            const pcs = window.getComputedStyle(cur);
+            const pr = cur.getBoundingClientRect ? cur.getBoundingClientRect() : null;
+            const compact = !pr || pr.width < vw * 0.9 || pr.height < vh * 0.9;
+            if (compact && (pcs.position === 'fixed' || pcs.position === 'absolute' || Number(pcs.zIndex) > 0)) {
+              candidates.add(cur);
+            }
+          }
+          cur = cur.parentElement;
+          hops++;
+        }
+      };
+
+      document.querySelectorAll(OVERLAY_SELECTOR).forEach((el) => {
+        if (!this.isWidgetElement(el)) {
+          candidates.add(el);
+          addFloatingAncestors(el);
+        }
+      });
+
+      // Also inspect direct top-level body children (where React portals mount context menus!)
+      // If a body child is a full-viewport shell (#app, #wa-popovers-bucket), scan its floating portal nodes.
+      if (document.body) {
+        for (const child of Array.from(document.body.children)) {
+          if (this.isWidgetElement(child) || SKIP_TAGS.has(child.tagName)) continue;
+          const cs = window.getComputedStyle(child);
+          const rect = child.getBoundingClientRect ? child.getBoundingClientRect() : null;
+          const isFullViewport = rect && rect.width >= vw * 0.9 && rect.height >= vh * 0.9;
+          if (!isFullViewport) {
+            if (cs.position === 'fixed' || cs.position === 'absolute' || Number(cs.zIndex) > 0) {
+              candidates.add(child);
+            }
+          } else {
+            child.querySelectorAll('[style*="position: fixed"], [style*="position:fixed"], [style*="position: absolute"], [style*="position:absolute"], [style*="z-index"], [role]').forEach((portal) => {
+              if (this.isWidgetElement(portal) || SKIP_TAGS.has(portal.tagName)) return;
+              const pr = portal.getBoundingClientRect ? portal.getBoundingClientRect() : null;
+              if (pr && pr.width > 0 && pr.height > 0 && (pr.width < vw * 0.9 || pr.height < vh * 0.9)) {
+                candidates.add(portal);
+              }
+            });
+          }
+        }
+      }
+
+      if (!candidates.size) return;
+
+      const calcLum = (c) => (this.ct.getLuminance
+        ? this.ct.getLuminance(c)
+        : (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) / 255);
+
+      this.isApplying = true;
+      try {
+        for (const root of candidates) {
+          if (!root.isConnected || this.isWidgetElement(root)) continue;
+          const rRect = root.getBoundingClientRect ? root.getBoundingClientRect() : null;
+          if (rRect && (rRect.width === 0 || rRect.height === 0)) continue;
+
+          const toCheck = [root, ...Array.from(root.querySelectorAll('div, ul, ol, li, menu, nav, aside, label, section, header, footer, button, a, span, p, hr'))].slice(0, 180);
+          for (const el of toCheck) {
+            if (!el.isConnected || SKIP_TAGS.has(el.tagName) || this.isWidgetElement(el)) continue;
+            const cs = window.getComputedStyle(el);
+            const bg = this.resolveColor(cs.backgroundColor);
+            const fg = this.resolveColor(cs.color);
+            const hasBadBg = bg && bg.a >= 0.25 && ((isDark && calcLum(bg) >= 0.45) || (!isDark && calcLum(bg) <= 0.22));
+            const hasBadFg = fg && fg.a >= 0.5 && (el.childNodes.length <= 2 && (el.textContent || '').trim().length > 0) &&
+              ((isDark && calcLum(fg) <= 0.22) || (!isDark && calcLum(fg) >= 0.78));
+            const hasBadGrad = cs.backgroundImage && cs.backgroundImage !== 'none' &&
+              !cs.backgroundImage.includes('url(') && cs.backgroundImage.includes('gradient(') &&
+              !el.style.getPropertyValue('background-image');
+
+            if (hasBadBg || hasBadFg || hasBadGrad || !this.originCache.has(el)) {
+              this.originCache.delete(el);
+              this.transformElement(el);
+            } else {
+              for (const pseudoName of ['::before', '::after']) {
+                const pcs = window.getComputedStyle(el, pseudoName);
+                if (!pcs || pcs.content === 'none') continue;
+                const pBg = this.resolveColor(pcs.backgroundColor);
+                if (pBg && pBg.a >= 0.25) {
+                  const pLum = calcLum(pBg);
+                  if ((isDark && pLum >= 0.45) || (!isDark && pLum <= 0.22)) {
+                    this.capturePseudoOrigin(el);
+                  }
+                }
+              }
+            }
+          }
+        }
+        this.renderPseudoStyles();
+      } finally {
+        if (this.observer) this.observer.takeRecords();
+        this.isApplying = false;
       }
     }
 
@@ -975,6 +1155,7 @@
       } else {
         el.style.removeProperty('background-color');
       }
+      if (this.observer) this.observer.takeRecords();
       if (saved.hadPseudo) {
         this.capturePseudoOrigin(el);
         this.renderPseudoStyles();
@@ -1027,6 +1208,7 @@
             this.isApplying = true;
             node.style.setProperty('background-color', this.ct.formatColor(nextBg), 'important');
             this.effectiveBgMap.set(node, this.ct.blendOver(nextBg, parentCtx.bg));
+            if (this.observer) this.observer.takeRecords();
             this.isApplying = false;
           }
         }
@@ -1097,37 +1279,151 @@
       });
     }
 
-    // ---------- PDF & Embedded Document Viewer Dark Mode (e.g. WhatsApp Adobe Acrobat PDFs) ----------
-    isPdfDarkActive() {
-      return Boolean(
-        this.currentTheme &&
-        this.currentTheme.mode === 'dark' &&
-        this.adjustments.pdfDarkMode !== false
-      );
+    // ---------- Pro PDF & Scanned Document Dark Mode (Pure CSS + Theme-Matched Blend Stage) ----------
+    // Uses pure CSS filter chains + parent stage mix-blend-mode (lighten/screen) because Chromium
+    // ignores SVG url(#...) reference filters on cross-document / Adobe Acrobat <iframe> elements.
+    getActivePdfMode() {
+      if (!this.currentTheme || this.currentTheme.mode !== 'dark') return 'original';
+      if (this.adjustments.pdfDarkMode === false) return 'original';
+      const raw = this.adjustments.pdfMode || 'ink-scan';
+      return PDF_MODES.includes(raw) ? raw : 'ink-scan';
     }
 
-    buildPdfFilterString() {
-      const theme = this.currentTheme;
-      const brightnessBase = Math.min(
-        1.05,
-        Math.max(0.7, ((this.adjustments.imageBrightness ?? 92) / 100) * 1.02)
-      );
-      const contrastVal = Math.min(
-        1.25,
-        Math.max(0.85, ((this.adjustments.contrastBoost ?? 100) / 100) * 1.06)
-      );
-      const isWarm = theme && (theme.id === 'eye-comfort' || (this.adjustments.warmthBoost || 0) > 10);
-      const sepiaAmt = isWarm
-        ? Math.min(0.45, Math.max(0.18, (this.adjustments.warmthBoost || 0) / 100 * 0.45 + 0.14))
-        : 0;
-      const parts = [
-        'invert(0.92)',
-        'hue-rotate(180deg)',
-        `brightness(${brightnessBase.toFixed(2)})`,
-        `contrast(${contrastVal.toFixed(2)})`
-      ];
-      if (sepiaAmt > 0.01) parts.push(`sepia(${sepiaAmt.toFixed(2)})`);
-      return parts.join(' ');
+    isPdfDarkActive() {
+      return this.getActivePdfMode() !== 'original';
+    }
+
+    getThemePdfStageBg(pdfMode) {
+      const theme = this.currentTheme || {};
+      if (pdfMode === 'warm-night') return '#1b1611';
+      if (theme.id === 'eye-comfort') return '#1a1510';
+      if (theme.id === 'warm-sepia') return '#1c1610';
+      const bg = this.ct.parseColor(theme.baseBg || '#121417') || { r: 18, g: 20, b: 23 };
+      // Soften pure #000 slightly so PDF paper feels velvety & matches matte dark readers
+      const r = Math.max(bg.r, 12);
+      const g = Math.max(bg.g, 15);
+      const b = Math.max(bg.b, 20);
+      return `rgb(${r}, ${g}, ${b})`;
+    }
+
+    buildPdfFilterSpec() {
+      const pdfMode = this.getActivePdfMode();
+      if (pdfMode === 'original') {
+        return { filter: 'none', blend: 'normal', useStage: false, stageBg: '' };
+      }
+
+      const contrastMul = Math.min(1.22, Math.max(0.82, (this.adjustments.contrastBoost ?? 100) / 100));
+      const brightMul = Math.min(1.08, Math.max(0.72, (this.adjustments.imageBrightness ?? 92) / 100));
+      const isWarmTheme =
+        this.currentTheme.id === 'eye-comfort' ||
+        this.currentTheme.id === 'warm-sepia' ||
+        (this.adjustments.warmthBoost || 0) > 15;
+      const stageBg = this.getThemePdfStageBg(pdfMode);
+
+      if (pdfMode === 'ink-scan') {
+        // High-contrast grayscale paper-crush before invert(): eliminates cream grain & bleed-through,
+        // leaving sharp white chalk strokes that blend seamlessly onto the active theme's matte slate!
+        const cPre = (1.82 * Math.min(1.15, Math.max(0.85, contrastMul))).toFixed(2);
+        const bPre = (1.07 * Math.min(1.08, Math.max(0.92, brightMul + 0.08))).toFixed(2);
+        const bPost = (0.91 * Math.min(1.06, Math.max(0.78, brightMul + 0.05))).toFixed(2);
+        const sepiaTail = isWarmTheme ? ' sepia(0.16)' : '';
+        return {
+          filter: `grayscale(1) contrast(${cPre}) brightness(${bPre}) invert(1) contrast(1.08) brightness(${bPost})${sepiaTail}`,
+          blend: 'screen',
+          useStage: true,
+          stageBg
+        };
+      }
+
+      if (pdfMode === 'clean-dark') {
+        // Preserves natural ink/diagram/highlight hues while inverting paper to exact theme dark slate
+        const c = (1.08 * contrastMul).toFixed(2);
+        const b = (0.94 * brightMul).toFixed(2);
+        const sepiaTail = isWarmTheme ? ' sepia(0.12)' : '';
+        return {
+          filter: `invert(0.94) hue-rotate(180deg) contrast(${c}) brightness(${b})${sepiaTail}`,
+          blend: 'lighten',
+          useStage: true,
+          stageBg
+        };
+      }
+
+      if (pdfMode === 'warm-night') {
+        // Preserves hues with cozy sepia tint blended over espresso #1b1611
+        const c = (1.08 * contrastMul).toFixed(2);
+        const b = (0.90 * brightMul).toFixed(2);
+        return {
+          filter: `invert(0.94) hue-rotate(180deg) sepia(0.28) contrast(${c}) brightness(${b})`,
+          blend: 'screen',
+          useStage: true,
+          stageBg
+        };
+      }
+
+      // dimmed: glare-free non-inverted reading (keeps original paper & colors)
+      const b = Math.min(0.92, Math.max(0.55, brightMul * 0.82)).toFixed(2);
+      const c = Math.min(1.18, Math.max(0.9, contrastMul * 1.04)).toFixed(2);
+      const s = isWarmTheme ? '0.22' : '0.10';
+      return {
+        filter: `brightness(${b}) contrast(${c}) sepia(${s})`,
+        blend: 'normal',
+        useStage: false,
+        stageBg
+      };
+    }
+
+    restorePdfStage(stageEl) {
+      const saved = this.pdfStageOverrides.get(stageEl);
+      if (!saved) return;
+      this.pdfStageOverrides.delete(stageEl);
+      if (!stageEl || !stageEl.isConnected) return;
+      this.isApplying = true;
+      try {
+        if (saved.hadBg) {
+          stageEl.style.setProperty('background-color', saved.bg, saved.bgPrio);
+        } else {
+          stageEl.style.removeProperty('background-color');
+        }
+        if (saved.hadIso) {
+          stageEl.style.setProperty('isolation', saved.iso, saved.isoPrio);
+        } else {
+          stageEl.style.removeProperty('isolation');
+        }
+      } finally {
+        if (this.observer) this.observer.takeRecords();
+        this.isApplying = false;
+      }
+    }
+
+    syncPdfStages(activeStages, spec) {
+      for (const stageEl of Array.from(this.pdfStageOverrides.keys())) {
+        if (!spec.useStage || !activeStages.has(stageEl) || !stageEl.isConnected) {
+          this.restorePdfStage(stageEl);
+        }
+      }
+      if (!spec.useStage) return;
+
+      this.isApplying = true;
+      try {
+        for (const stageEl of activeStages) {
+          if (!stageEl || !stageEl.isConnected || this.isWidgetElement(stageEl)) continue;
+          if (!this.pdfStageOverrides.has(stageEl)) {
+            this.pdfStageOverrides.set(stageEl, {
+              hadBg: Boolean(stageEl.style.getPropertyValue('background-color')),
+              bg: stageEl.style.getPropertyValue('background-color'),
+              bgPrio: stageEl.style.getPropertyPriority('background-color'),
+              hadIso: Boolean(stageEl.style.getPropertyValue('isolation')),
+              iso: stageEl.style.getPropertyValue('isolation'),
+              isoPrio: stageEl.style.getPropertyPriority('isolation')
+            });
+          }
+          stageEl.style.setProperty('background-color', spec.stageBg, 'important');
+          stageEl.style.setProperty('isolation', 'isolate', 'important');
+        }
+      } finally {
+        if (this.observer) this.observer.takeRecords();
+        this.isApplying = false;
+      }
     }
 
     isPdfIframe(iframe) {
@@ -1215,22 +1511,35 @@
     }
 
     renderPdfStyle() {
+      const pdfMode = this.getActivePdfMode();
       let styleEl = document.getElementById(PDF_STYLE_ID);
-      if (!this.isPdfDarkActive()) {
+      if (pdfMode === 'original') {
         if (styleEl) styleEl.remove();
+        for (const stageEl of Array.from(this.pdfStageOverrides.keys())) {
+          this.restorePdfStage(stageEl);
+        }
         return;
       }
+
+      const spec = this.buildPdfFilterSpec();
+      const activeStages = new Set();
+      for (const el of this.pdfElements) {
+        if (el && el.isConnected && el.parentElement && el.parentElement !== document.documentElement) {
+          activeStages.add(el.parentElement);
+        }
+      }
+      this.syncPdfStages(activeStages, spec);
+
       if (!styleEl) {
         styleEl = document.createElement('style');
         styleEl.id = PDF_STYLE_ID;
         (document.head || document.documentElement).appendChild(styleEl);
       }
-      const filterStr = this.buildPdfFilterString();
-      const stageBg = this.currentTheme.baseBg || '#121417';
       styleEl.textContent = `
         [data-aura-pdf-dark="true"] {
-          filter: ${filterStr} !important;
-          background-color: ${stageBg} !important;
+          filter: ${spec.filter} !important;
+          mix-blend-mode: ${spec.blend} !important;
+          background-color: ${spec.useStage ? 'transparent' : spec.stageBg} !important;
           color-scheme: dark !important;
         }
       `;
@@ -1258,6 +1567,9 @@
         if (el && el.removeAttribute) el.removeAttribute('data-aura-pdf-dark');
       }
       this.pdfElements.clear();
+      for (const stageEl of Array.from(this.pdfStageOverrides.keys())) {
+        this.restorePdfStage(stageEl);
+      }
       const styleEl = document.getElementById(PDF_STYLE_ID);
       if (styleEl) styleEl.remove();
     }
@@ -1270,11 +1582,39 @@
       this.observer = new MutationObserver((mutations) => {
         if (this.isApplying || !this.currentTheme || this.currentTheme.mode === 'original') return;
         let sawPdfCandidate = false;
+        let sawOverlay = false;
         for (const m of mutations) {
           if (m.type === 'childList') {
             for (const added of m.addedNodes) {
               if (added.nodeType === 1 && !this.isWidgetElement(added)) {
-                this.enqueueSubtree(added);
+                let isOverlay = Boolean(
+                  (added.matches && added.matches(OVERLAY_SELECTOR)) ||
+                  (added.parentElement === document.body && added.getAttribute('role'))
+                );
+                if (!isOverlay && (added.tagName === 'DIV' || added.tagName === 'UL' || added.tagName === 'MENU' || added.tagName === 'SECTION')) {
+                  const cs = window.getComputedStyle(added);
+                  if (cs.position === 'fixed' || cs.position === 'absolute' || Number(cs.zIndex) > 10) {
+                    isOverlay = true;
+                  }
+                }
+                if (isOverlay) {
+                  sawOverlay = true;
+                  this.isApplying = true;
+                  try {
+                    this.transformElement(added);
+                    added.querySelectorAll('*').forEach((child) => {
+                      if (!SKIP_TAGS.has(child.tagName) && !this.isWidgetElement(child)) {
+                        this.transformElement(child);
+                      }
+                    });
+                    this.renderPseudoStyles();
+                  } finally {
+                    if (this.observer) this.observer.takeRecords();
+                    this.isApplying = false;
+                  }
+                } else {
+                  this.enqueueSubtree(added);
+                }
                 if (
                   added.tagName === 'IFRAME' ||
                   added.tagName === 'EMBED' ||
@@ -1288,13 +1628,20 @@
             }
           } else if (m.type === 'attributes' && m.target && m.target.nodeType === 1) {
             if (!this.isWidgetElement(m.target) && m.target !== document.documentElement) {
-              // Class/theme changed natively on this node -> invalidate cached native colors
               this.originCache.delete(m.target);
               this.svgClassMap.delete(m.target);
-              this.pendingQueue.add(m.target);
-              this.scheduleFlush();
+              if (m.target.matches && m.target.matches(OVERLAY_SELECTOR)) {
+                sawOverlay = true;
+                this.enqueueSubtree(m.target);
+              } else {
+                this.pendingQueue.add(m.target);
+                this.scheduleFlush();
+              }
             }
           }
+        }
+        if (sawOverlay) {
+          this.scheduleOverlaySweep();
         }
         if (sawPdfCandidate) {
           this.schedulePdfScan();
@@ -1305,7 +1652,7 @@
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ['class', 'data-theme', 'theme', 'src']
+        attributeFilter: ['class', 'style', 'data-theme', 'theme', 'src', 'aria-expanded', 'open']
       });
     }
 
