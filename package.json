@@ -1,0 +1,9 @@
+{
+  "name": "aura-dark-mode",
+  "version": "1.0.0",
+  "description": "Color-theory Chrome theme toggler with a Wispr-style floating draggable widget and Eye Comfort mode.",
+  "scripts": {
+    "test": "node --test test/color-theory.test.js",
+    "icons": "node scripts/generate-icons.js"
+  }
+}

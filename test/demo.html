@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AuraDarkMode — Interactive Color & Widget Testbed</title>
+  <style>
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #ffffff;
+      color: #111827;
+      line-height: 1.6;
+    }
+    .topbar {
+      background: #0f172a;
+      color: #f8fafc;
+      padding: 16px 32px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .container {
+      max-width: 960px;
+      margin: 32px auto;
+      padding: 0 24px;
+    }
+    .card {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    .nested-card {
+      background: #eef2f6;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      padding: 14px;
+      margin-top: 12px;
+    }
+    .badges {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin: 14px 0;
+    }
+    .btn {
+      border: none;
+      padding: 10px 16px;
+      border-radius: 8px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-blue { background: #1a73e8; color: #ffffff; }
+    .btn-green { background: #16a34a; color: #ffffff; }
+    .btn-red { background: #dc2626; color: #ffffff; }
+    .btn-amber { background: #facc15; color: #111827; }
+    .fade-box {
+      position: relative;
+      padding: 20px;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      background: #ffffff;
+      overflow: hidden;
+    }
+    .fade-overlay {
+      height: 56px;
+      margin: 12px -20px -20px;
+      background: linear-gradient(to bottom, rgba(255, 255, 255, 0), #ffffff);
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding-bottom: 10px;
+      color: #334155;
+      font-size: 13px;
+    }
+    a { color: #2563eb; }
+    input {
+      padding: 9px 12px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      width: 260px;
+      background: #ffffff;
+      color: #111827;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <strong>AuraDarkMode Testbed (Already-Dark Navbar)</strong>
+    <span>Drag the floating pill in the bottom-right corner</span>
+  </header>
+  <main class="container">
+    <section class="card">
+      <h1>Color-Theory Theme Verification</h1>
+      <p>
+        This test page exercises nested surface layers, already-dark headers, brand-colored buttons,
+        <a href="#link">semantic links</a>, form inputs, and bottom white-fade gradients.
+      </p>
+      <div class="badges">
+        <button class="btn btn-blue" type="button">Primary Blue</button>
+        <button class="btn btn-green" type="button">Success Green</button>
+        <button class="btn btn-red" type="button">Danger Red</button>
+        <button class="btn btn-amber" type="button">Bright Yellow</button>
+      </div>
+      <div class="nested-card">
+        <strong>Nested Surface Layer</strong>
+        <p>Nested surfaces must keep distinct contrast from parent cards and remain 100% readable.</p>
+        <input type="text" value="Readable input field text" aria-label="Sample input" />
+      </div>
+    </section>
+
+    <section class="fade-box">
+      <h2>Gradient Fade Mask Test (No White Patch)</h2>
+      <p>
+        Below is a classic white-fade overlay (`linear-gradient(to bottom, rgba(255,255,255,0), #ffffff)`).
+        In Dark, Eye Comfort, and Crisp Light modes, it should blend cleanly into the card surface without leaving a white stripe.
+      </p>
+      <div class="fade-overlay">Seamless fade footer</div>
+    </section>
+  </main>
+
+  <script src="../src/config/themes-data.js"></script>
+  <script src="../src/engine/color-theory.js"></script>
+  <script src="../src/engine/dom-themer.js"></script>
+  <script src="../src/widget/floating-widget.js"></script>
+  <script src="../src/content.js"></script>
+</body>
+</html>

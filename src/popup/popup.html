@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>AuraDarkMode</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      width: 280px;
+      padding: 14px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #121417;
+      color: #f3f4f6;
+    }
+    .head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .title {
+      font-size: 14px;
+      font-weight: 700;
+    }
+    .site {
+      font-size: 11px;
+      color: #9ca3af;
+      max-width: 130px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .themes {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+    .theme-btn {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      background: rgba(255, 255, 255, 0.04);
+      color: #e5e7eb;
+      cursor: pointer;
+      font-size: 11.5px;
+      font-weight: 600;
+      text-align: left;
+    }
+    .theme-btn:hover { background: rgba(255, 255, 255, 0.1); }
+    .theme-btn.active {
+      border-color: #818cf8;
+      background: rgba(99, 102, 241, 0.2);
+      color: #ffffff;
+    }
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .controls {
+      display: flex;
+      gap: 6px;
+    }
+    .ctrl-btn {
+      flex: 1;
+      padding: 7px 8px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.06);
+      color: #e5e7eb;
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .ctrl-btn:hover { background: rgba(255, 255, 255, 0.12); }
+    .hint {
+      margin-top: 10px;
+      font-size: 10.5px;
+      color: #94a3b8;
+      line-height: 1.4;
+    }
+    .text-card {
+      margin-top: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.03);
+      overflow: hidden;
+    }
+    .text-card summary {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px;
+      cursor: pointer;
+      font-size: 11.5px;
+      font-weight: 600;
+      list-style: none;
+    }
+    .text-card summary::-webkit-details-marker { display: none; }
+    .text-badge {
+      font-size: 9.5px;
+      color: #c7d2fe;
+      background: rgba(129, 140, 248, 0.18);
+      padding: 1.5px 6px;
+      border-radius: 999px;
+      font-weight: 500;
+    }
+    .text-body {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding: 0 10px 10px;
+    }
+    .field-label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10px;
+      color: #9ca3af;
+      margin-bottom: 2px;
+    }
+    .text-select {
+      width: 100%;
+      height: 28px;
+      padding: 0 7px;
+      border-radius: 7px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: #1a1d24;
+      color: #f3f4f6;
+      font-size: 11px;
+      outline: none;
+    }
+    .text-select optgroup { background: #1a1d24; color: #a5b4fc; font-weight: 600; }
+    .text-select option { background: #1a1d24; color: #f3f4f6; font-weight: 400; }
+    .typo-row {
+      display: grid;
+      grid-template-columns: 1.25fr 1fr;
+      gap: 6px;
+    }
+    .seg {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 2px;
+      height: 28px;
+      padding: 2px;
+      border-radius: 7px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: #1a1d24;
+    }
+    .seg-btn {
+      border: none;
+      border-radius: 5px;
+      background: transparent;
+      color: #cbd5e1;
+      font-size: 10px;
+      cursor: pointer;
+      padding: 0;
+    }
+    .seg-btn.active {
+      background: rgba(99, 102, 241, 0.48);
+      color: #fff;
+      font-weight: 600;
+    }
+    .line-range {
+      width: 100%;
+      accent-color: #818cf8;
+      height: 4px;
+      cursor: pointer;
+    }
+    .font-preview {
+      padding: 7px 8px;
+      border: 1px dashed rgba(255, 255, 255, 0.16);
+      border-radius: 7px;
+      background: rgba(0, 0, 0, 0.25);
+      color: #e5e7eb;
+      font-size: 11.5px;
+      line-height: 1.38;
+    }
+    .reset-text {
+      align-self: flex-end;
+      border: none;
+      background: none;
+      color: #a5b4fc;
+      font-size: 10px;
+      cursor: pointer;
+      text-decoration: underline;
+      padding: 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="head">
+    <div class="title">AuraDarkMode</div>
+    <div class="site" id="site-label">Current tab</div>
+  </div>
+  <div class="themes" id="themes-list"></div>
+  <div class="controls">
+    <button class="ctrl-btn" id="btn-show-widget" type="button">Show Widget</button>
+    <button class="ctrl-btn" id="btn-reset-pos" type="button">Reset Corner</button>
+  </div>
+
+  <details class="text-card" id="text-card">
+    <summary>
+      <span>Text Styles</span>
+      <span class="text-badge" id="popup-font-count">50 styles</span>
+    </summary>
+    <div class="text-body">
+      <div>
+        <div class="field-label"><span>Font / text style</span></div>
+        <select class="text-select" id="popup-font-family"></select>
+      </div>
+      <div class="typo-row">
+        <div>
+          <div class="field-label"><span>Style</span></div>
+          <div class="seg" role="group" aria-label="Text slant style">
+            <button type="button" class="seg-btn active" data-font-style="auto">Auto</button>
+            <button type="button" class="seg-btn" data-font-style="normal">Normal</button>
+            <button type="button" class="seg-btn" data-font-style="italic">Italic</button>
+          </div>
+        </div>
+        <div>
+          <div class="field-label"><span>Weight</span></div>
+          <select class="text-select" id="popup-font-weight">
+            <option value="default">Default</option>
+            <option value="300">Light</option>
+            <option value="400">Regular</option>
+            <option value="500">Medium</option>
+            <option value="600">SemiBold</option>
+            <option value="700">Bold</option>
+          </select>
+        </div>
+      </div>
+      <div>
+        <div class="field-label"><span>Line Spacing</span><span id="popup-val-line">1.00×</span></div>
+        <input class="line-range" id="popup-line-height" type="range" min="0.90" max="1.60" step="0.02" value="1.00" />
+      </div>
+      <div class="font-preview" id="popup-font-preview">The quick brown fox reads clearly — 0123456789</div>
+      <button type="button" class="reset-text" id="btn-popup-reset-text">Reset text style</button>
+    </div>
+  </details>
+
+  <div class="hint">Shortcut: Alt+Shift+T cycles themes. Drag the floating pill to any corner.</div>
+  <script src="../config/themes-data.js"></script>
+  <script src="../engine/font-catalog.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
